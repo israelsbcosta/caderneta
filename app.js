@@ -436,13 +436,13 @@ const store = {
   async saveTx(t) {
     const i = S.tx.findIndex(x => x.id === t.id);
     if (i >= 0) S.tx[i] = t; else S.tx.push(t);
-    sortTx();
+    if (this.bulk) touch(); else sortTx();
     if (this.mode === 'cloud') { const data = Object.assign({}, t); delete data.id; await this.txCol.doc(t.id).set(data); }
-    else this.saveLocal();
+    else if (!this.bulk) this.saveLocal();
   },
   async delTx(id) {
     S.tx = S.tx.filter(x => x.id !== id); touch();
-    if (this.mode === 'cloud') await this.txCol.doc(id).delete(); else this.saveLocal();
+    if (this.mode === 'cloud') await this.txCol.doc(id).delete(); else if (!this.bulk) this.saveLocal();
   },
   async setStart(ym, wid, cents) {
     const m = Object.assign({}, S.months[ym] || {});
@@ -632,6 +632,52 @@ function rowEl(r) {
     h('span', { class: 'sub', text: sub })
   );
 }
+function rvRow(m, it, i, onChange) {
+  const id = 'rv-' + m.id + '-' + i;
+  return h('label', { class: 'rv-row', for: id },
+    h('input', { type: 'checkbox', id, checked: it.checked, onchange: e => { it.checked = e.target.checked; onChange(); } }),
+    h('span', { class: 'rv-main' },
+      h('span', { text: it.desc + (it.parcelas > 1 ? ' (' + it.parcelas + '×)' : '') }),
+      h('span', { class: 'rv-sub', text: fmtDay(it.date) + ' · ' + it.cat + (it.w ? ' · ' + wName(it.w) : '') + (it.dup ? ' · parece repetido' : '') })),
+    h('span', { class: amtClass(it), text: signed(it) }));
+}
+function reviewUpd(m) {
+  const b = m.review.btn, n = m.review.items.filter(i => i.checked).length;
+  if (!b) return;
+  b.disabled = !n; b.textContent = n === 1 ? 'Lançar 1 selecionado' : 'Lançar ' + n + ' selecionados';
+}
+/* extrato de vários meses: um resumo por mês, que abre para conferir linha a linha.
+   É montado uma vez só e reaproveitado, porque refazer milhares de linhas a cada mensagem trava o celular. */
+function reviewLongEl(m, upd) {
+  if (m.review.el) return m.review.el;
+  const box = h('div', { class: 'review long' }), groups = new Map();
+  m.review.items.forEach((it, i) => { const k = it.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push([it, i]); });
+  groups.forEach((list, ym) => {
+    const nome = mesNome(ym), titulo = nome.charAt(0).toUpperCase() + nome.slice(1) + ' de ' + ym.slice(0, 4);
+    const body = h('div', { class: 'rv-body', hidden: true });
+    const all = h('input', { type: 'checkbox', 'aria-label': 'Marcar todos de ' + titulo });
+    const info = h('span', { class: 'rv-sub' });
+    const sync = () => {
+      const c = list.filter(x => x[0].checked).length;
+      all.checked = c === list.length; all.indeterminate = c > 0 && c < list.length;
+      info.textContent = c === list.length ? list.length + (list.length === 1 ? ' lançamento' : ' lançamentos') : c + ' de ' + list.length + ' marcados';
+    };
+    all.addEventListener('change', () => {
+      for (const x of list) x[0].checked = all.checked;
+      for (const cb of body.querySelectorAll('input')) cb.checked = all.checked;
+      sync(); upd();
+    });
+    const open = h('button', { type: 'button', class: 'link-btn', text: 'Ver', 'aria-expanded': 'false', 'aria-label': 'Ver lançamentos de ' + titulo, onclick: () => {
+      if (!body.firstChild) for (const x of list) body.append(rvRow(m, x[0], x[1], () => { sync(); upd(); }));
+      body.hidden = !body.hidden;
+      open.textContent = body.hidden ? 'Ver' : 'Fechar'; open.setAttribute('aria-expanded', String(!body.hidden));
+    } });
+    box.append(h('div', { class: 'rv-month' }, all, h('span', { class: 'rv-main' }, h('span', { text: titulo }), info), open), body);
+    sync();
+  });
+  m.review.el = box;
+  return box;
+}
 function msgEl(m) {
   const el = h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'bot') + (m.pending ? ' pending' : '') + (m.undone ? ' undone' : '') });
   if (m.thumbs) for (const u of m.thumbs) el.append(h('img', { class: 'thumb', src: u, alt: 'Foto enviada' }));
@@ -643,23 +689,21 @@ function msgEl(m) {
   for (const r of rows.slice(0, 6)) el.append(rowEl(r));
   if (rows.length > 6) el.append(h('div', { class: 'note', text: 'Mais ' + (rows.length - 6) + ' no Extrato.' }));
   for (const n of (m.notes || [])) el.append(h('div', { class: 'note', text: n }));
+  if (m.busy) el.append(h('div', { class: 'note', role: 'status', text: m.busy }));
 
   if (m.review && !m.review.done) {
-    const box = h('div', { class: 'review' });
-    m.review.items.forEach((it, i) => {
-      const id = 'rv-' + m.id + '-' + i;
-      box.append(h('label', { class: 'rv-row', for: id },
-        h('input', { type: 'checkbox', id, checked: it.checked, onchange: e => { it.checked = e.target.checked; renderChat(false); } }),
-        h('span', { class: 'rv-main' },
-          h('span', { text: it.desc + (it.parcelas > 1 ? ' (' + it.parcelas + '×)' : '') }),
-          h('span', { class: 'rv-sub', text: fmtDay(it.date) + ' · ' + it.cat + (it.w ? ' · ' + wName(it.w) : '') + (it.dup ? ' · parece repetido' : '') })),
-        h('span', { class: amtClass(it), text: signed(it) })
-      ));
-    });
-    el.append(box);
-    const n = m.review.items.filter(i => i.checked).length;
+    const btn = h('button', { type: 'button', class: 'btn sm', onclick: () => confirmReview(m) });
+    m.review.btn = btn;
+    const upd = () => reviewUpd(m);
+    if (m.review.items.length > 30) el.append(reviewLongEl(m, upd));
+    else {
+      const box = h('div', { class: 'review' });
+      m.review.items.forEach((it, i) => box.append(rvRow(m, it, i, upd)));
+      el.append(box);
+    }
+    upd();
     el.append(h('div', { class: 'msg-actions' },
-      h('button', { type: 'button', class: 'btn sm', disabled: !n, text: n === 1 ? 'Lançar 1 selecionado' : 'Lançar ' + n + ' selecionados', onclick: () => confirmReview(m) }),
+      btn,
       h('button', { type: 'button', class: 'link-btn danger', text: 'Descartar', onclick: () => { m.review.done = true; m.notes.push('Nada foi lançado.'); renderChat(false); store.saveChat(); } })
     ));
   }
@@ -1533,7 +1577,8 @@ async function applyResult(res, bot, src) {
     if (!a || typeof a !== 'object') continue;
     if (a.op === 'add') {
       const x = normAdd(a);
-      if (x) { x.dup = isDup(x) || adds.some(y => y.date === x.date && y.cents === x.cents && y.type === x.type && y.desc === x.desc); adds.push(x); }
+      /* no extrato do banco, duas linhas iguais são duas compras de verdade; repetido é só o que já está lançado */
+      if (x) { x.dup = isDup(x) || (src !== 'extrato' && adds.some(y => y.date === x.date && y.cents === x.cents && y.type === x.type && y.desc === x.desc)); adds.push(x); }
     }
     else if (a.op === 'transfer') {
       const x = normTransfer(a);
@@ -1640,22 +1685,45 @@ async function applyResult(res, bot, src) {
 }
 async function confirmReview(m) {
   if (!canWrite()) return toast('Sem acesso aos seus dados agora.');
-  const items = m.review.items.filter(i => i.checked), undo = m.undo || [], saved = [];
-  m.review.done = true; renderChat(false);
-  let ym = null, n = 0;
-  try {
-    for (const x of items) { m.rows.push(await saveLogical(x, m.review.src, undo)); saved.push(x); n++; ym = ym || x.date.slice(0, 7); }
-  } catch (e) { toast('Parei no meio: alguns lançamentos não foram salvos.'); }
+  const items = m.review.items.filter(i => i.checked), undo = m.undo || [], saved = [], rows = [];
+  const big = items.length > 20, src = m.review.src;
+  m.review.done = true;
+  if (big) m.busy = 'Lançando ' + items.length + ' lançamentos…';
+  renderChat(false);
+  const ok = await bulkRun(items, async (x, i) => { rows[i] = await saveLogical(x, src, undo); saved.push(x); },
+    n => { if (store.mode === 'cloud' && n % 25 === 0) { m.busy = 'Lançando ' + n + ' de ' + items.length + '…'; renderChat(false); } });
+  if (!ok) toast('Parei no meio: alguns lançamentos não foram salvos.');
+  m.busy = '';
+  for (const r of rows) if (r) m.rows.push(r);
+  const n = saved.length, months = saved.map(x => x.date.slice(0, 7));
   m.notes.push(n === 1 ? '1 lançamento anotado.' : n + ' lançamentos anotados.');
-  for (const a of limitAlerts(saved)) m.notes.push(a);
+  /* extrato de vários meses: avisa de limite só no mês atual e fica no mês aberto, ou no mais recente do arquivo */
+  for (const a of limitAlerts(big ? saved.filter(x => x.date.slice(0, 7) === curYm()) : saved)) m.notes.push(a);
   if (undo.length) m.undo = undo;
+  const ym = !n ? null : !big ? months[0] : months.indexOf(S.ym) >= 0 ? S.ym : months.reduce((a, b) => a > b ? a : b);
   if (ym) { S.ym = ym; m.foot = footFor(ym); }
   render(); store.saveChat();
+}
+/* muitos lançamentos de uma vez (extrato do ano): na nuvem grava alguns em paralelo; no aparelho salva uma vez só, no fim */
+async function bulkRun(list, fn, onTick) {
+  let next = 0, done = 0, failed = false;
+  store.bulk = true;
+  const work = async () => {
+    while (!failed && next < list.length) {
+      const i = next++;
+      try { await fn(list[i], i); done++; if (onTick) onTick(done); } catch (e) { failed = true; }
+    }
+  };
+  try { await Promise.all(Array.from({ length: store.mode === 'cloud' ? 5 : 1 }, work)); }
+  finally { store.bulk = false; sortTx(); if (store.mode === 'local') store.saveLocal(); }
+  return !failed;
 }
 async function undoMsg(m) {
   const ops = (m.undo || []).slice().reverse();
   m.undo = null;
-  for (const f of ops) { try { await f(); } catch (e) {} }
+  if (ops.length > 20) { m.busy = 'Desfazendo ' + ops.length + ' lançamentos…'; renderChat(false); }
+  await bulkRun(ops, async f => { try { await f(); } catch (e) {} });
+  m.busy = '';
   m.undone = true; m.foot = ''; m.notes = ['Desfeito.'];
   render(); store.saveChat();
 }

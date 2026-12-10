@@ -1,7 +1,7 @@
 /* Caderneta: deixa o app abrir sem internet.
    Com internet, busca sempre a versão nova e guarda uma cópia; sem internet, usa a cópia guardada. */
-const CACHE = 'caderneta-v4';
-const SHELL = ['./', 'index.html', 'app.js?v=4', 'parse.js?v=4', 'insights.js?v=4', 'extras.js?v=4', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png', 'icon-maskable-512.png'];
+const CACHE = 'caderneta-v5';
+const SHELL = ['./', 'index.html', 'app.js?v=5', 'parse.js?v=5', 'insights.js?v=5', 'extras.js?v=5', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

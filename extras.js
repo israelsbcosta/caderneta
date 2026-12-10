@@ -70,18 +70,22 @@ function anomalies() {
   const t0 = todayStr(), d = new Date(); d.setDate(d.getDate() - 7);
   const from = ymd(d), ok = new Set(S.extras.ok), out = [], seen = new Set();
   const recent = S.tx.filter(t => t.type === 'out' && t.date >= from && t.date <= t0 && !ok.has(t.id));
+  if (!recent.length) return out;
+  /* agrupa as saídas por nome uma vez só: com um ano de extrato importado, comparar tudo com tudo trava o celular */
+  const byName = new Map();
+  for (const x of S.tx) { if (x.type !== 'out') continue; const k = baseName(x.desc); let a = byName.get(k); if (!a) byName.set(k, a = []); a.push(x); }
   for (const t of recent) {
     if (seen.has(t.id)) continue;
-    const k = baseName(t.desc);
+    const k = baseName(t.desc), group = byName.get(k) || [];
     if (!t.pn && !t.bill) {
-      const same = S.tx.filter(x => x.id !== t.id && x.type === 'out' && x.date === t.date && x.cents === t.cents && !x.pn && baseName(x.desc) === k && !ok.has(x.id));
+      const same = group.filter(x => x.id !== t.id && x.date === t.date && x.cents === t.cents && !x.pn && !ok.has(x.id));
       if (same.length) {
         seen.add(t.id); same.forEach(x => seen.add(x.id));
         out.push({ ids: [t.id].concat(same.map(x => x.id)), tx: t, text: t.desc + ' de ' + brl(t.cents) + ' aparece ' + (same.length + 1) + ' vezes em ' + fmtDay(t.date) + '. Pode ser lançamento repetido.' });
         continue;
       }
     }
-    const prior = S.tx.filter(x => x.type === 'out' && x.date < t.date && baseName(x.desc) === k).map(x => x.cents);
+    const prior = group.filter(x => x.date < t.date).map(x => x.cents);
     if (prior.length >= 3) {
       const m = median(prior);
       if (t.cents > m * 2.5 && t.cents - m >= 2000) out.push({ ids: [t.id], tx: t, text: t.desc + ' veio ' + brl(t.cents) + ' em ' + fmtDay(t.date) + '; costuma ser perto de ' + brl(m) + '.' });
@@ -534,13 +538,13 @@ function parseCsvBank(txt) {
     !pos.some(x => /recebid|salario|deposito|rendiment|resgate|provento/.test(plain(x.memo)));
   /* na fatura, o pagamento dela mesma não é entrada de dinheiro */
   const keep = out.card ? items.filter(x => !(x.amt < 0 && /pagamento (recebido|de fatura|efetuado)/.test(plain(x.memo)))) : items;
-  out.more = keep.length > 200;
-  out.acts = keep.slice(0, 200).map(x => bankAct(out.card ? -x.amt : x.amt, x.date, x.memo));
+  out.more = keep.length > 5000;
+  out.acts = keep.slice(0, 5000).map(x => bankAct(out.card ? -x.amt : x.amt, x.date, x.memo));
   return out;
 }
 function parseOfx(txt) {
   const acts = [], tag = (b, n) => { const m = b.match(new RegExp('<' + n + '>([^<\\r\\n]*)', 'i')); return m ? m[1].trim() : ''; };
-  for (const b of txt.split(/<STMTTRN>/i).slice(1, 201)) {
+  for (const b of txt.split(/<STMTTRN>/i).slice(1, 5001)) {
     const amt = parseFloat(tag(b, 'TRNAMT').replace(',', '.')), dt = tag(b, 'DTPOSTED');
     const date = dt.slice(0, 4) + '-' + dt.slice(4, 6) + '-' + dt.slice(6, 8);
     if (!isFinite(amt) || !amt || !validDate(date)) continue;
@@ -566,7 +570,7 @@ async function importExtrato(file) {
   S.chat.push(um, bot);
   try {
     await applyResult({ reply: (acts.length === 1 ? 'Encontrei 1 movimentação no extrato.' : 'Encontrei ' + acts.length + ' movimentações no extrato.') +
-      (res.more ? ' O arquivo tem mais; li as 200 primeiras. Para o resto, exporte um período menor.' : '') +
+      (res.more ? ' O arquivo tem mais; li as 5.000 primeiras. Para o resto, exporte um período menor.' : '') +
       (res.card ? ' Os valores vieram sem sinal, então tratei como fatura de cartão: compras como saída.' : '') +
       ' Desmarque pagamentos de fatura e transferências entre as suas contas para não contar duas vezes.', actions: acts }, bot, 'extrato');
   } catch (e) { bot.text = 'Não consegui ler o extrato. Tente de novo.'; }

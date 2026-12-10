@@ -156,6 +156,10 @@ h1,h2,h3,p,dl,dd{margin:0}
 .link-btn{font-size:14px;font-weight:600;color:var(--azul);padding:6px 0;text-decoration:underline;text-underline-offset:3px}
 .link-btn.danger{color:var(--vermelho)}
 .review{display:flex;flex-direction:column;border-top:1px solid var(--rule)}
+.review.long{display:block}
+.rv-month{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule)}
+.rv-month input{width:20px;height:20px;accent-color:var(--azul);margin:0}
+.rv-body{max-height:46vh;overflow-y:auto;overscroll-behavior:contain;padding-left:12px;border-bottom:1px solid var(--rule)}
 .rv-row{
   display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;
   padding:8px 0;border-bottom:1px solid var(--rule);cursor:pointer;
@@ -594,9 +598,9 @@ claude-share{--claude-color:var(--ink);--claude-background:var(--paper);--claude
   <div class="toast" id="toast" role="status" hidden></div>
 </div>
 
-<script src="app.js?v=4"></script>
-<script src="parse.js?v=4"></script>
-<script src="insights.js?v=4"></script>
-<script src="extras.js?v=4"></script>
+<script src="app.js?v=5"></script>
+<script src="parse.js?v=5"></script>
+<script src="insights.js?v=5"></script>
+<script src="extras.js?v=5"></script>
 </body>
 </html>
