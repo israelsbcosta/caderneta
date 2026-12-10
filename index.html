@@ -437,7 +437,7 @@ claude-share{--claude-color:var(--ink);--claude-background:var(--paper);--claude
     <div class="partial" id="partial" hidden></div>
     <div class="files" id="files" hidden></div>
     <form class="composer" id="composer">
-      <input type="file" id="file" hidden multiple accept="image/*,application/pdf,.csv,.ofx,.txt">
+      <input type="file" id="file" hidden multiple accept="image/*,application/pdf,.csv,.ofx,.txt,text/csv,text/plain,application/x-ofx,application/octet-stream">
       <button type="button" class="icon-btn" id="btn-attach" aria-label="Enviar foto de comprovante ou arquivo de extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
       <textarea id="input" rows="1" placeholder="Gastei 45,90 no mercado" aria-label="Escreva o que gastou ou recebeu"></textarea>
       <button type="button" class="icon-btn" id="btn-mic" aria-label="Falar" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
@@ -590,13 +590,13 @@ claude-share{--claude-color:var(--ink);--claude-background:var(--paper);--claude
   </div>
 
   <input type="file" id="file-backup" hidden accept=".json,application/json,text/plain">
-  <input type="file" id="file-ofx" hidden accept=".ofx,.qfx,.txt,application/x-ofx,text/plain">
+  <input type="file" id="file-ofx" hidden>
   <div class="toast" id="toast" role="status" hidden></div>
 </div>
 
-<script src="app.js?v=3"></script>
-<script src="parse.js?v=3"></script>
-<script src="insights.js?v=3"></script>
-<script src="extras.js?v=3"></script>
+<script src="app.js?v=4"></script>
+<script src="parse.js?v=4"></script>
+<script src="insights.js?v=4"></script>
+<script src="extras.js?v=4"></script>
 </body>
 </html>

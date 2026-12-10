@@ -989,8 +989,8 @@ function renderAjustes() {
       h('button', { type: 'button', class: 'btn sm ghost', text: 'Restaurar backup', onclick: () => $('#file-backup').click() })));
     dados.append(h('p', { class: 'muted', text: (lb ? 'Último backup neste aparelho: ' + lb.slice(8) + '/' + lb.slice(5, 7) + '/' + lb.slice(0, 4) + '. ' : '') + 'O backup é um arquivo com todos os lançamentos. Restaurar junta o arquivo com o que já existe, sem duplicar.' }));
   }
-  dados.append(h('div', { class: 'tool-actions' }, h('button', { type: 'button', class: 'btn sm ghost', text: 'Importar extrato do banco (OFX)', onclick: () => $('#file-ofx').click() })),
-    h('p', { class: 'muted', text: 'No site ou no aplicativo do seu banco, exporte o extrato no formato OFX (às vezes chamado de Money) e escolha o arquivo aqui. Você confere tudo antes de lançar.' }));
+  dados.append(h('div', { class: 'tool-actions' }, h('button', { type: 'button', class: 'btn sm ghost', text: 'Importar extrato do banco (OFX ou CSV)', onclick: () => $('#file-ofx').click() })),
+    h('p', { class: 'muted', text: 'No site ou no aplicativo do seu banco, exporte o extrato em OFX (às vezes chamado de Money) ou em CSV e escolha o arquivo aqui. Você confere tudo antes de lançar.' }));
   rest.append(dados);
 
   if (store.mode === 'local' && !isStandalone()) {

@@ -423,38 +423,153 @@ async function savePdfReport(ym) {
   }
 }
 
-/* ---------- importar extrato do banco (OFX) ---------- */
+/* ---------- importar extrato do banco (OFX ou CSV) ---------- */
+function bankAct(amt, date, memo) {
+  memo = String(memo || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const type = amt < 0 ? 'out' : 'in', p = plain(memo);
+  return { op: 'add', type, amount: Math.round(Math.abs(amt) * 100) / 100, date,
+    desc: memo ? memo.charAt(0).toUpperCase() + memo.slice(1).toLowerCase() : (type === 'in' ? 'Recebimento' : 'Despesa'),
+    cat: type === 'out' ? (catOrNull(memo) || 'Outros') : (/salario|folha de pag/.test(p) ? 'Salário' : 'Recebimentos'),
+    pay: /\bpix\b/.test(p) ? 'pix' : /boleto/.test(p) ? 'boleto' : /debito/.test(p) ? 'débito' : '' };
+}
+
+/* CSV de banco: cada banco usa um separador, um formato de data e nomes de coluna diferentes */
+function csvRows(txt, sep) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"' && !cur.trim()) { q = true; cur = ''; }
+    else if (ch === sep) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cur); cur = ''; rows.push(row); row = []; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.map(r => r.map(c => c.trim())).filter(r => r.some(c => c));
+}
+function csvSep(txt) {
+  const lines = txt.split(/\r?\n/).filter(l => l.trim()).slice(0, 15);
+  let best = ';', top = 0;
+  for (const s of [';', '\t', ',', '|']) {
+    const n = lines.map(l => l.split(s).length - 1).sort((a, b) => a - b)[Math.floor(lines.length / 2)] || 0;
+    if (n > top) { top = n; best = s; }
+  }
+  return best;
+}
+function csvDate(s) {
+  s = String(s || '').trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/), d = '';
+  if (m) d = m[1] + '-' + m[2] + '-' + m[3];
+  else if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/))) d = (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+  else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})$/))) d = new Date().getFullYear() + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+  return d && validDate(d) ? d : '';
+}
+function csvMoney(s) {
+  s = String(s || '').replace(/\s/g, '').replace(/R\$/i, '');
+  if (!/\d/.test(s)) return NaN;
+  const neg = /^\(.*\)$/.test(s) || /^[-−]/.test(s) || /[-−]$/.test(s) || /\dD$/i.test(s);
+  s = s.replace(/[()+\-−]/g, '').replace(/[DC]$/i, '');
+  if (!/^[\d.,]+$/.test(s)) return NaN;
+  const lc = s.lastIndexOf(','), ld = s.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) s = lc > ld ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (lc >= 0) s = /,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
+  else if (ld >= 0) s = /\.\d{1,2}$/.test(s) ? s.slice(0, ld).replace(/\./g, '') + s.slice(ld) : s.replace(/\./g, '');
+  const v = parseFloat(s);
+  return isFinite(v) ? (neg ? -v : v) : NaN;
+}
+function parseCsvBank(txt) {
+  if (txt.charCodeAt(0) === 0xFEFF) txt = txt.slice(1);
+  const rows = csvRows(txt, csvSep(txt)), out = { acts: [], more: false, card: false };
+  const HDR = /^(data|date|dt)\b|valor|amount|value|descri|histor|lancamento|title|titulo|detalhe|estabelec|credito|debito|entrada|saida|saldo/;
+  let hi = -1;
+  for (let i = 0; i < Math.min(rows.length, 40) && hi < 0; i++)
+    if (rows[i].filter(c => HDR.test(plain(c))).length >= 2 && !rows[i].some(c => csvDate(c))) hi = i;
+  let cDate = -1, cAmt = -1, cCr = -1, cDb = -1, cDc = -1; const cDesc = [];
+  if (hi >= 0) rows[hi].forEach((c, i) => {
+    const p = plain(c);
+    if (/saldo|balance/.test(p)) return;
+    if (/^(data|date|dt)\b/.test(p)) { if (cDate < 0) cDate = i; }
+    else if (/deb.*cred|cred.*deb|^d\/c$|^tipo|natureza/.test(p)) { if (cDc < 0) cDc = i; }
+    else if (/credito|entrada|^receita/.test(p)) { if (cCr < 0) cCr = i; }
+    else if (/debito|saida|^despesa/.test(p)) { if (cDb < 0) cDb = i; }
+    else if (/valor|amount|value|quantia|montante/.test(p)) { if (cAmt < 0) cAmt = i; }
+    else if (/descri|histor|lancamento|title|titulo|detalhe|estabelec|memo|favorecido/.test(p)) cDesc.push(i);
+  });
+  const data = rows.slice(hi + 1);
+  if (cDate < 0 || (cAmt < 0 && cCr < 0 && cDb < 0)) {
+    /* sem cabeçalho reconhecido: descobre as colunas pelo conteúdo */
+    const n = Math.max(0, ...data.map(r => r.length)), share = (i, f) => data.filter(r => f(r[i])).length / (data.length || 1);
+    cDate = cAmt = cCr = cDb = cDc = -1; cDesc.length = 0;
+    for (let i = 0; i < n && cDate < 0; i++) if (share(i, c => !!csvDate(c)) >= .7) cDate = i;
+    for (let i = 0; i < n && cAmt < 0; i++) if (i !== cDate && share(i, c => isFinite(csvMoney(c))) >= .7) cAmt = i;
+    let len = 0;
+    for (let i = 0; i < n; i++) {
+      if (i === cDate || i === cAmt || share(i, c => isFinite(csvMoney(c)) || !!csvDate(c)) > .5) continue;
+      const avg = data.reduce((s, r) => s + String(r[i] || '').length, 0) / (data.length || 1);
+      if (avg > len) { len = avg; cDesc[0] = i; }
+    }
+    if (cDate < 0 || cAmt < 0) return out;
+  }
+  const items = [];
+  for (const r of data) {
+    const date = csvDate(r[cDate]);
+    if (!date) continue;
+    let amt;
+    if (cAmt >= 0) amt = csvMoney(r[cAmt]);
+    else { const cr = csvMoney(r[cCr]), db = csvMoney(r[cDb]); amt = (isFinite(cr) ? Math.abs(cr) : 0) - (isFinite(db) ? Math.abs(db) : 0); }
+    if (!isFinite(amt) || !amt) continue;
+    let signed = cAmt < 0 || amt < 0;
+    if (cDc >= 0) {
+      const k = plain(r[cDc] || '');
+      if (/^(d|deb\.?|debito|saida)(\s|$)/.test(k)) { amt = -Math.abs(amt); signed = true; }
+      else if (/^(c|cred\.?|credito|entrada)(\s|$)/.test(k)) { amt = Math.abs(amt); signed = true; }
+    }
+    const memo = cDesc.map(i => r[i] || '').filter((v, i, a) => v && a.indexOf(v) === i).join(' ');
+    if (/^saldo\b|saldo (anterior|do dia|final|total|disponivel|bloqueado)|^total\b/.test(plain(memo))) continue;
+    items.push({ amt, date, memo, signed });
+  }
+  /* fatura de cartão costuma vir com as compras em valor positivo, sem sinal */
+  const pos = items.filter(x => x.amt > 0);
+  out.card = items.length >= 3 && !items.some(x => x.signed && x.amt > 0) && pos.length / items.length >= .8 &&
+    !pos.some(x => /recebid|salario|deposito|rendiment|resgate|provento/.test(plain(x.memo)));
+  /* na fatura, o pagamento dela mesma não é entrada de dinheiro */
+  const keep = out.card ? items.filter(x => !(x.amt < 0 && /pagamento (recebido|de fatura|efetuado)/.test(plain(x.memo)))) : items;
+  out.more = keep.length > 200;
+  out.acts = keep.slice(0, 200).map(x => bankAct(out.card ? -x.amt : x.amt, x.date, x.memo));
+  return out;
+}
 function parseOfx(txt) {
   const acts = [], tag = (b, n) => { const m = b.match(new RegExp('<' + n + '>([^<\\r\\n]*)', 'i')); return m ? m[1].trim() : ''; };
   for (const b of txt.split(/<STMTTRN>/i).slice(1, 201)) {
     const amt = parseFloat(tag(b, 'TRNAMT').replace(',', '.')), dt = tag(b, 'DTPOSTED');
     const date = dt.slice(0, 4) + '-' + dt.slice(4, 6) + '-' + dt.slice(6, 8);
     if (!isFinite(amt) || !amt || !validDate(date)) continue;
-    const memo = (tag(b, 'MEMO') || tag(b, 'NAME')).replace(/\s+/g, ' ').slice(0, 60), type = amt < 0 ? 'out' : 'in', p = plain(memo);
-    acts.push({ op: 'add', type, amount: Math.abs(amt), date,
-      desc: memo ? memo.charAt(0).toUpperCase() + memo.slice(1).toLowerCase() : (type === 'in' ? 'Recebimento' : 'Despesa'),
-      cat: type === 'out' ? (catOrNull(memo) || 'Outros') : (/salario|folha de pag/.test(p) ? 'Salário' : 'Recebimentos'),
-      pay: /\bpix\b/.test(p) ? 'pix' : /boleto/.test(p) ? 'boleto' : /debito/.test(p) ? 'débito' : '' });
+    acts.push(bankAct(amt, date, tag(b, 'MEMO') || tag(b, 'NAME')));
   }
   return acts;
 }
-async function importOfx(file) {
+async function importExtrato(file) {
   if (!file) return;
   if (!canWrite()) return toast('Aguarde seus dados abrirem e tente de novo.');
-  let txt = '';
-  try {
-    const buf = await file.arrayBuffer(), headTxt = new TextDecoder('ascii').decode(buf.slice(0, 600));
-    txt = new TextDecoder(/UTF-?8/i.test(headTxt) ? 'utf-8' : 'windows-1252').decode(buf);
-  } catch (e) { return toast('Não consegui ler o arquivo.'); }
-  const acts = parseOfx(txt);
-  if (!acts.length) return toast('Não achei movimentações. O arquivo precisa ser um extrato OFX exportado do banco.');
-  const um = { id: uid(), role: 'user', text: '', ts: Date.now(), att: [file.name || 'extrato.ofx'], thumbs: null };
+  let txt = '', buf;
+  try { buf = await file.arrayBuffer(); } catch (e) { return toast('Não consegui ler o arquivo.'); }
+  const b = new Uint8Array(buf.slice(0, 4)), name = String(file.name || '');
+  if ((b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF) || /\.xlsx?$/i.test(name)) return toast('Esse arquivo é uma planilha do Excel. No banco, escolha exportar em CSV ou OFX.');
+  if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return toast('Não consigo ler PDF por aqui. ' + (sample && !aiOff ? 'Mande o PDF pelo clipe, na Conversa.' : 'No banco, escolha exportar em CSV ou OFX.'));
+  /* banco brasileiro ainda exporta muito em windows-1252: tenta UTF-8 e, se não for, usa o outro */
+  try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { try { txt = new TextDecoder('windows-1252').decode(buf); } catch (e2) { return toast('Não consegui ler o arquivo.'); } }
+  const ofx = /<STMTTRN>|<OFX>/i.test(txt), res = ofx ? { acts: parseOfx(txt), more: false, card: false } : parseCsvBank(txt), acts = res.acts;
+  if (!acts.length) return toast(ofx ? 'Não achei movimentações nesse extrato OFX.' : 'Não achei movimentações. O arquivo precisa ser o extrato do banco em OFX ou CSV, com data e valor.');
+  const um = { id: uid(), role: 'user', text: '', ts: Date.now(), att: [name || 'extrato'], thumbs: null };
   const bot = { id: uid(), role: 'bot', text: '', ts: Date.now(), rows: [], notes: [] };
   S.chat.push(um, bot);
   try {
     await applyResult({ reply: (acts.length === 1 ? 'Encontrei 1 movimentação no extrato.' : 'Encontrei ' + acts.length + ' movimentações no extrato.') +
+      (res.more ? ' O arquivo tem mais; li as 200 primeiras. Para o resto, exporte um período menor.' : '') +
+      (res.card ? ' Os valores vieram sem sinal, então tratei como fatura de cartão: compras como saída.' : '') +
       ' Desmarque pagamentos de fatura e transferências entre as suas contas para não contar duas vezes.', actions: acts }, bot, 'extrato');
   } catch (e) { bot.text = 'Não consegui ler o extrato. Tente de novo.'; }
   setView('conversa'); render(); renderChat(true); store.saveChat();
 }
-$('#file-ofx').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; importOfx(f); });
+$('#file-ofx').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; importExtrato(f); });
