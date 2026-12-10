@@ -609,7 +609,7 @@ function renderChat(stick) {
   if (!S.chat.length) {
     box.append(h('div', { class: 'intro' },
       h('h1', { text: 'Conte o que entrou e o que saiu.' }),
-      h('p', { text: store.mode === 'local' && !sample
+      h('p', { text: store.mode === 'local'
         ? 'Escreva ou fale do seu jeito, uma coisa ou várias na mesma frase. Eu anoto, classifico e refaço a conta do saldo.'
         : 'Escreva ou fale do seu jeito, ou mande a foto de um comprovante. Eu anoto, classifico e refaço a conta do saldo.' }),
       h('span', { class: 'eg-label', text: 'Exemplos para tocar' }),
@@ -973,7 +973,6 @@ function renderAjustes() {
   else voz.append(h('p', { class: 'muted', text: store.mode === 'local' ? 'A leitura das respostas em voz alta não está disponível neste aparelho.' : 'A leitura das respostas em voz alta funciona no Chrome do computador ou do Android. Neste aparelho ela não está disponível.' }));
   voz.append(h('p', { class: 'muted', text: dictOk ? 'Para falar, toque no microfone ao lado da caixa de mensagem. Toque de novo para enviar.' : 'Para falar em vez de digitar, use o microfone do teclado do celular.' }));
   rest.append(voz);
-  if (store.mode === 'local') rest.append(iaSection());
 
   rest.append(h('section', { class: 'sec' }, h('h2', { text: 'Categorias' }),
     h('p', { class: 'muted', text: 'A Caderneta escolhe a categoria pelo que você escreve ou fala: "abasteci 50" vai para Carro, "paguei o aluguel" vai para Moradia. Se você corrigir a categoria de um lançamento, os próximos com o mesmo nome seguem a sua correção.' }),
@@ -1854,7 +1853,6 @@ function errorCopy(e) {
     case 'refused': return 'Não posso ajudar com esse pedido. Conte um gasto ou uma entrada que eu anoto.';
     case 'invalid_json': case 'empty_completion': return 'Não entendi direito. Tente dizer de outro jeito, com o valor e o que foi.';
     case 'prompt_too_large': return 'O arquivo é grande demais. Mande um período menor do extrato.';
-    case 'offline': return 'Sem internet agora. Para ler foto ou arquivo eu preciso de conexão.';
     default: return 'Algo falhou na conexão. Nada foi lançado.';
   }
 }
@@ -1882,11 +1880,9 @@ async function submit(src) {
     await applyResult(res, bot, kind);
   } catch (e) {
     bot.pending = false;
-    if (e && (AI_OFF.indexOf(e.code) >= 0 || (e.code === 'offline' && text))) {
-      /* sem internet na versão com chave própria: só esta mensagem cai no modo simples */
-      const off = e.code === 'offline';
-      if (!off) aiOff = true;
-      try { const res = localParse(text, files); res.reply += off ? ' Sem internet agora, entendi pelo modo simples.' : ' Sem a IA do Claude liberada, entendo só frases simples.'; await applyResult(res, bot, kind); }
+    if (e && AI_OFF.indexOf(e.code) >= 0) {
+      aiOff = true;
+      try { const res = localParse(text, files); res.reply += ' Sem a IA do Claude liberada, entendo só frases simples.'; await applyResult(res, bot, kind); }
       catch (x) { bot.text = 'Não consegui salvar. Tente de novo.'; }
     } else {
       bot.text = errorCopy(e);
@@ -2000,7 +1996,8 @@ function wireWebSpeech() {
 }
 function startStandalone() {
   $('#btn-attach').hidden = true;
-  iaStart(); /* liga a IA e o botão de foto se houver chave guardada neste aparelho (ia.js) */
+  /* a versão com chave de IA foi retirada: apaga qualquer chave que tenha ficado guardada neste aparelho */
+  try { localStorage.removeItem('caderneta.ia.chave'); localStorage.removeItem('caderneta.ia.modelo'); } catch (e) {}
   $('#btn-csv').hidden = false;
   if (canShareText()) $('#btn-copy').textContent = 'Compartilhar resumo';
   if (!wireWebSpeech()) $('#voice-hint').hidden = false;
